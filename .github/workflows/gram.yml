@@ -19,7 +19,8 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install requests
-      - env:
+      - name: Run bot
+        env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
-        run: python post_gram.py
+        run: python -u post_gram.py
