@@ -1,25 +1,128 @@
-name: Gram Price Bot
+import os
+import time
+import requests
 
-on:
-  schedule:
-    - cron: "0 */4 * * *"
-  workflow_dispatch:
+BOT_TOKEN = os.environ["BOT_TOKEN"].strip()
+CHANNEL_ID = os.environ["CHANNEL_ID"].strip()
 
-concurrency:
-  group: gram-price-loop
-  cancel-in-progress: true
+INTERVAL = 300                # ровно 5 минут
+MAX_RUN = 5 * 3600 + 25 * 60  # 5 ч 25 мин (перекрывает cron раз в 4 часа)
+HEADERS = {"User-Agent": "gram-price-bot/1.0"}
 
-jobs:
-  post-price:
-    runs-on: ubuntu-latest
-    timeout-minutes: 340
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - run: pip install requests
-      - env:
-          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
-          CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
-        run: python post_gram.py
+
+def get_price() -> float:
+    # 1. TonAPI
+    try:
+        r = requests.get(
+            "https://tonapi.io/v2/rates",
+            params={"tokens": "ton", "currencies": "usd"},
+            headers=HEADERS,
+            timeout=15,
+        )
+        r.raise_for_status()
+        rates = r.json().get("rates") or {}
+        item = rates.get("TON") or rates.get("GRAM") or next(iter(rates.values()), None)
+        if item:
+            price = float(item["prices"]["USD"])
+            if price > 0:
+                return price
+    except Exception as e:
+        print("TonAPI error:", e, flush=True)
+
+    # 2. CoinGecko
+    try:
+        r = requests.get(
+            "https://api.coingecko.com/api/v3/simple/price",
+            params={"ids": "the-open-network", "vs_currencies": "usd"},
+            headers=HEADERS,
+            timeout=15,
+        )
+        r.raise_for_status()
+        price = float(r.json()["the-open-network"]["usd"])
+        if price > 0:
+            return price
+    except Exception as e:
+        print("CoinGecko error:", e, flush=True)
+
+    # 3. OKX
+    try:
+        r = requests.get(
+            "https://www.okx.com/api/v5/market/ticker",
+            params={"instId": "TON-USDT"},
+            headers=HEADERS,
+            timeout=15,
+        )
+        r.raise_for_status()
+        price = float(r.json()["data"][0]["last"])
+        if price > 0:
+            return price
+    except Exception as e:
+        print("OKX error:", e, flush=True)
+
+    # 4. Binance
+    try:
+        r = requests.get(
+            "https://api.binance.com/api/v3/ticker/price",
+            params={"symbol": "TONUSDT"},
+            headers=HEADERS,
+            timeout=15,
+        )
+        r.raise_for_status()
+        price = float(r.json()["price"])
+        if price > 0:
+            return price
+    except Exception as e:
+        print("Binance error:", e, flush=True)
+
+    raise RuntimeError("Не удалось получить цену ни из одного источника")
+
+
+def send_price() -> None:
+    for attempt in range(1, 4):
+        try:
+            price = get_price()
+            text = f"{price:.2f}$"
+            r = requests.post(
+                f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
+                json={
+                    "chat_id": CHANNEL_ID,
+                    "text": text,
+                    "disable_notification": True,
+                },
+                timeout=15,
+            )
+            r.raise_for_status()
+            print(f"[{time.strftime('%H:%M:%S UTC', time.gmtime())}] Sent: {text}", flush=True)
+            return
+        except Exception as e:
+            print(f"Attempt {attempt} failed: {e}", flush=True)
+            time.sleep(8)
+
+
+def sleep_to_next_5min() -> None:
+    wait = INTERVAL - (time.time() % INTERVAL)
+    if wait < 15:
+        wait += INTERVAL
+    print(f"Sleeping {wait:.0f}s until next 5-min mark...", flush=True)
+    time.sleep(wait)
+
+
+def main() -> None:
+    start = time.time()
+    event = os.environ.get("GITHUB_EVENT_NAME", "")
+    print(f"Bot started (event={event})", flush=True)
+
+    if event in ("push", "workflow_dispatch", ""):
+        send_price()
+
+    while time.time() - start < MAX_RUN:
+        sleep_to_next_5min()
+        if time.time() - start >= MAX_RUN:
+            break
+        send_price()
+
+    print("Cycle finished cleanly.", flush=True)
+
+
+if __name__ == "__main__":
+    main()
