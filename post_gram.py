@@ -44,6 +44,4 @@ resp = requests.post(
     json={"chat_id": CHANNEL_ID, "text": f"{price:.2f}$", "disable_notification": True},
     timeout=15,
 )
-if not resp.ok:
-    print("Telegram error:", resp.text)
 resp.raise_for_status()
