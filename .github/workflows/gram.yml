@@ -1,8 +1,8 @@
-name: Update GRAM Price
+name: Gram Price Bot
 
 on:
   schedule:
-    - cron: "0 * * * *"
+    - cron: "0 */4 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -12,12 +12,12 @@ concurrency:
 jobs:
   post-price:
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 340
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.11"
       - run: pip install requests
       - env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
